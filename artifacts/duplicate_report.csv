@@ -1,0 +1,7 @@
+duplicate_type,key,kept_source_id,duplicate_source_id,kept_origin,duplicate_origin
+exact_source_id_duplicate,c_000285,c_000285,c_000285,page_006.json:35,page_012.json:16
+exact_source_id_duplicate,c_000263,c_000263,c_000263,page_006.json:13,page_013.json:46
+exact_source_id_duplicate,c_000367,c_000367,c_000367,page_008.json:17,page_014.json:37
+exact_source_id_duplicate,c_000453,c_000453,c_000453,page_010.json:3,page_015.json:23
+exact_source_id_duplicate,c_000254,c_000254,c_000254,page_006.json:4,page_016.json:50
+exact_source_id_duplicate,c_000224,c_000224,c_000224,page_005.json:24,page_017.json:48

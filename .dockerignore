@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+artifacts/*
+!artifacts/.gitkeep
+web
+node_modules
+.next

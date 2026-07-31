@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-outreach}
+      POSTGRES_USER: ${POSTGRES_USER:-outreach}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-outreach}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-outreach} -d ${POSTGRES_DB:-outreach}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  loader:
+    build: .
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-outreach}:${POSTGRES_PASSWORD:-outreach}@postgres:5432/${POSTGRES_DB:-outreach}
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-outreach}:${POSTGRES_PASSWORD:-outreach}@postgres:5432/${POSTGRES_DB:-outreach}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./artifacts:/app/artifacts
+
+  web:
+    build:
+      context: ./web
+      target: runner
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-outreach}:${POSTGRES_PASSWORD:-outreach}@postgres:5432/${POSTGRES_DB:-outreach}
+      COMPANIES_SOURCE_NAME: ${COMPANIES_SOURCE_NAME:-internal-api}
+      DATABASE_SSL: "false"
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      loader:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  e2e:
+    profiles: ["verify"]
+    build:
+      context: ./web
+      target: e2e
+    environment:
+      PLAYWRIGHT_BASE_URL: http://web:3000
+      PROOF_DIR: /proof
+      CI: "1"
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./docs/screenshots:/proof
+
+volumes:
+  postgres_data:

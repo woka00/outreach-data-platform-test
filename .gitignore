@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+web/node_modules/
+web/.next/
+web/.env*
+!web/.env.example
+web/playwright-report/
+web/test-results/

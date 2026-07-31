@@ -1,0 +1,7 @@
+verified_at_utc=2026-07-31T20:01:24Z
+command=make verify
+health={"status":"ok"}
+expected_total=994
+filtered_query=q=Сфера&city=Санкт-Петербург
+expected_filtered_total=4
+second_import_affected_rows=0

@@ -1,0 +1,20 @@
+{
+  "files": 20,
+  "declared_rows": 1000,
+  "raw_rows": 1000,
+  "unique_rows": 994,
+  "exact_source_id_duplicates": 6,
+  "natural_key_collisions": 0,
+  "raw_missing": {
+    "rating": 79,
+    "website": 239,
+    "phone": 110
+  },
+  "deduplicated_missing": {
+    "rating": 79,
+    "website": 238,
+    "phone": 110
+  },
+  "distinct_categories": 22,
+  "distinct_cities": 20
+}

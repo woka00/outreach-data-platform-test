@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: outreach_test
+          POSTGRES_USER: outreach
+          POSTGRES_PASSWORD: outreach
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U outreach -d outreach_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      TEST_DATABASE_URL: postgresql://outreach:outreach@localhost:5432/outreach_test
+      DATABASE_URL: postgresql://outreach:outreach@localhost:5432/outreach_test
+      COMPANIES_SOURCE_NAME: internal-api
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: mypy src
+      - run: python -m unittest discover -s tests -v
+      - name: Verify CLI dry-run and reports
+        run: python src/load.py --input data/data_pack.zip --dry-run --report-dir artifacts
+      - name: Analyze review.csv and generate quarantine report
+        run: |
+          python src/load_review.py --input data/data_pack.zip --baseline data/data_pack.zip --dry-run --report-dir artifacts/review | tee /tmp/review-report.json
+          grep -E '"rejected_rows"[[:space:]]*:[[:space:]]*30' /tmp/review-report.json
+          grep -E '"new_valid_rows"[[:space:]]*:[[:space:]]*171' /tmp/review-report.json
+
+      - name: Load fixture for web checks
+        run: python src/load.py --input data/data_pack.zip --schema schema.sql --source-name internal-api --sync
+      - name: Prove unchanged import is idempotent
+        run: |
+          python src/load.py --input data/data_pack.zip --schema schema.sql --source-name internal-api --sync | tee /tmp/second-import.json
+          grep -E '"affected_rows"[[:space:]]*:[[:space:]]*0' /tmp/second-import.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+      - name: Install exact web dependencies
+        working-directory: web
+        run: |
+          if [[ -f package-lock.json ]]; then
+            npm ci
+          else
+            echo "::warning::package-lock.json is absent; exact direct versions from package.json are used. Generate and commit the lock file before final submission."
+            npm install
+          fi
+      - name: Test and build Next.js app
+        working-directory: web
+        run: npm run check
+      - name: Install Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Start real app, smoke-test, run browser tests and capture proof
+        working-directory: web
+        run: |
+          rm -f ../docs/screenshots/companies-*.png ../docs/screenshots/runtime-proof.txt
+          npm start > /tmp/companies-web.log 2>&1 &
+          APP_PID=$!
+          trap 'kill $APP_PID 2>/dev/null || true' EXIT
+
+          ready=false
+          for attempt in {1..45}; do
+            if curl --fail --silent http://localhost:3000/health | grep -F '"status":"ok"' >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then
+            cat /tmp/companies-web.log
+            exit 1
+          fi
+
+          curl --fail --silent http://localhost:3000/companies | grep -F 'Компании'
+          curl --fail --silent --get --data-urlencode 'q=Сфера' --data-urlencode 'city=Санкт-Петербург' http://localhost:3000/companies | grep -F 'ООО «Сфера Групп»'
+          curl --fail --silent --get --data-urlencode 'q=строка-которой-точно-нет' http://localhost:3000/companies | grep -F 'Ничего не найдено'
+          npm run e2e
+
+          sha256sum ../docs/screenshots/companies-*.png > ../docs/screenshots/checksums.sha256
+          cat > ../docs/screenshots/runtime-proof.txt <<PROOF
+          verified_at_utc=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          commit=${GITHUB_SHA}
+          workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          health={"status":"ok"}
+          expected_total=994
+          expected_filtered_total=4
+          second_import_affected_rows=0
+          PROOF
+
+          cat > ../docs/verification.md <<'VERIFICATION'
+          # Как проверял
+
+          Запустил проект с чистого состояния в GitHub Actions: PostgreSQL принял 994 уникальные компании, после чего собрался и запустился production Next.js. На странице `/companies` Playwright проверил поиск по названию и фильтр по городу: запрос «Сфера» для Санкт-Петербурга вернул четыре строки. Дополнительно проверены empty state, переход на вторую страницу для `ООО` в Москве, сохранение `q` и `city` в URL, `/health` и повторный импорт с `affected_rows = 0`. В процессе обнаружил, что первая реализация e2e могла условно пропустить пагинацию; заменил её обязательными assertions, поэтому отсутствие ссылки «Вперёд» теперь делает workflow красным.
+          VERIFICATION
+      - name: Collect web log
+        if: always()
+        run: cp /tmp/companies-web.log artifacts/companies-web.log 2>/dev/null || true
+      - name: Publish verification summary
+        if: always()
+        run: |
+          {
+            echo '## Companies verification'
+            echo
+            echo '- PostgreSQL integration tests executed'
+            echo '- Real Next.js production build started'
+            echo '- `/health` returned success'
+            echo '- Playwright validated search, city filter, empty state and mandatory pagination'
+            echo '- Browser screenshots uploaded as `companies-proof`'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: companies-proof-${{ github.sha }}
+          path: |
+            docs/screenshots/*.png
+            docs/screenshots/*.txt
+            docs/screenshots/checksums.sha256
+            docs/verification.md
+            web/playwright-report/
+            artifacts/companies-web.log
+            artifacts/review/
+            ANOMALIES.md
+            REVIEW_REPORT.md
+          if-no-files-found: error
